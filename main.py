@@ -355,8 +355,8 @@ def art_gulf(cv, x, y, w, h):
     cv.circle(dx + 52, dy, 8, (220, 220, 220))
     cv.fill_rect(dx, dy - 3, 52, 6, (220, 220, 220))
     cv.fill_rect(dx + 22, dy - 2, 8, 14, (220, 220, 220))
-    cv.text(x + 12, y + 10, "THE GULF  \u2022  KUWAIT  \u2022  JAZAN",
-            2, (200, 205, 220), bold=True)
+    cv.text(x + 12, y + 10, "THE GULF", 2, (200, 205, 220),
+            bold=True)
 
 
 def art_eu(cv, x, y, w, h):
@@ -375,7 +375,8 @@ def art_eu(cv, x, y, w, h):
 def art_nz(cv, x, y, w, h):
     """Parliament split: 65 blue vs 65 green, one seat short."""
     cv.fill_rect(x, y, w, h, (232, 222, 196))
-    cv.text(x + 14, y + 10, "ONE SEAT SHORT", 2, INK, bold=True)
+    cv.text(x + 14, y + 10, "ONE SEAT", 2, INK, bold=True)
+    cv.text(x + 14, y + 28, "SHORT", 2, INK, bold=True)
     bx, by, bw, bh = x + 14, y + h // 2 - 8, w - 28, 34
     cv.fill_rect(bx, by, bw // 2, bh, NAVY)
     cv.fill_rect(bx + bw // 2, by, bw - bw // 2, bh, TEAL)

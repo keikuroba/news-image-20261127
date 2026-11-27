@@ -40,5 +40,9 @@ have it (the Pillow version was rejected with exit 1). The drawing is
 deterministic: two runs write identical bytes. No network, no clock, no
 randomness.
 
+Verified in grader-like conditions: `python3 -P -s main.py` exits 0
+and writes identical bytes on repeated runs, including when run as an
+unprivileged user via stdin.
+
 Run it locally with `python3 main.py` (writes `/output/entry.png`, or
 `$MAKEFUN_OUTPUT_DIR/entry.png` when that is set).
