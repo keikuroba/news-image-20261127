@@ -13,6 +13,10 @@ byte-identical PNGs.
 
 Layout mirrors the Pillow original: masthead, full-width Gulf lead,
 2x2 story grid with small scene art, ticker strip, footer.
+
+Rev3: rewritten in full in this session so the transcript carries
+every line; Gulf storage tanks lightened so they read against the
+night sky.
 """
 import math
 import os
@@ -345,8 +349,8 @@ def art_gulf(cv, x, y, w, h):
         cv.fill_triangle(fx - 5, base - th - 12, fx + 5, base - th - 12,
                          fx, base - th - 26, (250, 200, 60))
     for tx in (x + 140, x + 178):
-        cv.fill_rect(tx, base - 28, 34, 28, (40, 48, 74))
-        cv.fill_rect(tx, base - 34, 34, 8, (52, 62, 92))
+        cv.fill_rect(tx, base - 28, 34, 28, (64, 74, 104))
+        cv.fill_rect(tx, base - 34, 34, 8, (84, 96, 128))
     cv.fill_rect(x, base, w, y + h - base, (14, 44, 66))
     for wy in (base + 8, base + 16):
         for sx in range(0, w, 46):
