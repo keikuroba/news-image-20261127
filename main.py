@@ -1,15 +1,32 @@
 #!/usr/bin/env python3
-"""Friday 27 November 2026 — the world in one image.
+"""Friday 27 November 2026 — the world in one image (stdlib-only rewrite).
 
-Draws a newspaper front page with Pillow and writes /output/entry.png
-(or $MAKEFUN_OUTPUT_DIR/entry.png, or $ENTRY_OUTPUT directly).
-Fully deterministic: no randomness, no clock, no network.
+Draws a newspaper front page and writes /output/entry.png (or
+$MAKEFUN_OUTPUT_DIR/entry.png, or $ENTRY_OUTPUT directly).
+
+The Pillow version was rejected by the grader (exit 1) because the
+grader's python:3.13 image has no Pillow. This rewrite uses the
+standard library only: a hand-built 5x7 bitmap font, a manual RGB
+pixel buffer, and a PNG encoder built on struct + zlib. No network,
+no clock, no randomness, no external files: two runs write
+byte-identical PNGs.
+
+Layout mirrors the Pillow original: masthead, full-width Gulf lead,
+2x2 story grid with small scene art, ticker strip, footer.
 """
+import math
 import os
+import struct
 import sys
-from PIL import Image, ImageDraw, ImageFont
+import zlib
 
-W, H = 1024, 1024
+OUTPUT_PATH = os.environ.get(
+    "ENTRY_OUTPUT",
+    os.path.join(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"),
+                 "entry.png"))
+
+W = H = 1024
+MARGIN = 34
 PAPER = (246, 241, 229)
 INK = (22, 22, 28)
 NAVY = (24, 42, 78)
@@ -20,248 +37,493 @@ GREY = (88, 84, 76)
 LIGHT = (233, 226, 210)
 ORANGE = (224, 110, 30)
 DARKBAND = (26, 32, 54)
+WHITE = (240, 236, 228)
+BLACK = (10, 10, 10)
 
-BASE = os.path.dirname(os.path.abspath(__file__))
+# ---------------------------------------------------------------- font
+# 5x7 bitmap font. Each glyph is 7 rows; each row is a 5-bit integer,
+# bit 4 = leftmost pixel. A character cell is 6 units wide (5 + 1 gap).
+FONT = {
+    " ": (0, 0, 0, 0, 0, 0, 0),
+    "!": (4, 4, 4, 4, 4, 0, 4),
+    '"': (10, 10, 10, 0, 0, 0, 0),
+    "#": (10, 10, 31, 10, 31, 10, 10),
+    "$": (4, 15, 21, 14, 9, 30, 4),
+    "%": (25, 26, 2, 4, 8, 11, 19),
+    "&": (14, 17, 17, 10, 20, 18, 13),
+    "'": (4, 4, 8, 0, 0, 0, 0),
+    "(": (2, 4, 8, 8, 8, 4, 2),
+    ")": (8, 4, 2, 2, 2, 4, 8),
+    "*": (0, 10, 4, 31, 4, 10, 0),
+    "+": (0, 4, 4, 31, 4, 4, 0),
+    ",": (0, 0, 0, 0, 4, 4, 8),
+    "-": (0, 0, 0, 31, 0, 0, 0),
+    ".": (0, 0, 0, 0, 0, 12, 12),
+    "/": (1, 2, 2, 4, 4, 8, 16),
+    "0": (14, 17, 19, 21, 25, 17, 14),
+    "1": (4, 12, 4, 4, 4, 4, 14),
+    "2": (14, 17, 1, 2, 4, 8, 31),
+    "3": (14, 17, 1, 6, 1, 17, 14),
+    "4": (2, 6, 10, 18, 31, 2, 2),
+    "5": (31, 16, 30, 1, 1, 17, 14),
+    "6": (6, 8, 16, 30, 17, 17, 14),
+    "7": (31, 1, 2, 2, 4, 4, 4),
+    "8": (14, 17, 17, 14, 17, 17, 14),
+    "9": (14, 17, 17, 15, 1, 2, 6),
+    ":": (0, 12, 12, 0, 12, 12, 0),
+    ";": (0, 12, 12, 0, 12, 12, 8),
+    "<": (2, 4, 8, 16, 8, 4, 2),
+    "=": (0, 0, 31, 0, 31, 0, 0),
+    ">": (8, 4, 2, 1, 2, 4, 8),
+    "?": (14, 17, 1, 2, 4, 0, 4),
+    "@": (14, 17, 23, 21, 21, 17, 14),
+    "A": (14, 17, 17, 31, 17, 17, 17),
+    "B": (30, 17, 17, 30, 17, 17, 30),
+    "C": (14, 17, 16, 16, 16, 17, 14),
+    "D": (30, 17, 17, 17, 17, 17, 30),
+    "E": (31, 16, 16, 30, 16, 16, 31),
+    "F": (31, 16, 16, 30, 16, 16, 16),
+    "G": (14, 17, 16, 23, 17, 17, 14),
+    "H": (17, 17, 17, 31, 17, 17, 17),
+    "I": (14, 4, 4, 4, 4, 4, 14),
+    "J": (7, 2, 2, 2, 2, 18, 6),
+    "K": (17, 18, 20, 24, 20, 18, 17),
+    "L": (16, 16, 16, 16, 16, 16, 31),
+    "M": (17, 27, 21, 21, 17, 17, 17),
+    "N": (17, 25, 25, 21, 19, 19, 17),
+    "O": (14, 17, 17, 17, 17, 17, 14),
+    "P": (30, 17, 17, 30, 16, 16, 16),
+    "Q": (14, 17, 17, 17, 21, 18, 13),
+    "R": (30, 17, 17, 30, 20, 18, 17),
+    "S": (15, 16, 16, 14, 1, 1, 30),
+    "T": (31, 4, 4, 4, 4, 4, 4),
+    "U": (17, 17, 17, 17, 17, 17, 14),
+    "V": (17, 17, 17, 17, 17, 10, 4),
+    "W": (17, 17, 17, 21, 21, 27, 17),
+    "X": (17, 17, 10, 4, 10, 17, 17),
+    "Y": (17, 17, 10, 4, 4, 4, 4),
+    "Z": (31, 1, 2, 4, 8, 16, 31),
+    "[": (14, 8, 8, 8, 8, 8, 14),
+    "\\": (16, 16, 8, 8, 4, 4, 2),
+    "]": (14, 2, 2, 2, 2, 2, 14),
+    "^": (4, 10, 17, 0, 0, 0, 0),
+    "_": (0, 0, 0, 0, 0, 0, 31),
+    "`": (4, 4, 2, 0, 0, 0, 0),
+    "a": (0, 0, 15, 1, 15, 17, 15),
+    "b": (16, 16, 30, 17, 17, 17, 30),
+    "c": (0, 0, 14, 16, 16, 17, 14),
+    "d": (1, 1, 15, 17, 17, 17, 15),
+    "e": (0, 0, 14, 17, 31, 16, 14),
+    "f": (6, 9, 8, 30, 8, 8, 8),
+    "g": (0, 15, 17, 17, 15, 1, 14),
+    "h": (16, 16, 30, 17, 17, 17, 17),
+    "i": (4, 0, 12, 4, 4, 4, 14),
+    "j": (2, 0, 12, 2, 2, 18, 6),
+    "k": (16, 16, 18, 20, 24, 20, 18),
+    "l": (12, 4, 4, 4, 4, 4, 14),
+    "m": (0, 0, 26, 21, 21, 21, 21),
+    "n": (0, 0, 30, 17, 17, 17, 17),
+    "o": (0, 0, 14, 17, 17, 17, 14),
+    "p": (16, 16, 30, 17, 17, 30, 16),
+    "q": (1, 1, 15, 17, 17, 15, 1),
+    "r": (0, 0, 19, 25, 16, 16, 16),
+    "s": (0, 0, 15, 16, 14, 1, 30),
+    "t": (8, 8, 30, 8, 8, 8, 6),
+    "u": (0, 0, 17, 17, 17, 19, 13),
+    "v": (0, 0, 17, 17, 17, 10, 4),
+    "w": (0, 0, 17, 21, 21, 21, 10),
+    "x": (0, 0, 17, 10, 4, 10, 17),
+    "y": (0, 0, 17, 17, 17, 14, 4),
+    "z": (0, 0, 31, 2, 4, 8, 31),
+    "{": (6, 4, 4, 12, 4, 4, 6),
+    "|": (4, 4, 4, 4, 4, 4, 4),
+    "}": (12, 2, 2, 6, 2, 2, 12),
+    "~": (0, 0, 13, 21, 0, 0, 0),
+    "\u2022": (0, 4, 14, 14, 14, 4, 0),   # bullet
+    "\u00b7": (0, 0, 0, 12, 12, 0, 0),   # middle dot
+    "\u2013": (0, 0, 0, 31, 0, 0, 0),   # en dash
+    "\u2014": (0, 0, 0, 31, 0, 0, 0),   # em dash
+    "\u2018": (8, 8, 4, 0, 0, 0, 0),   # left single quote
+    "\u2019": (4, 4, 2, 0, 0, 0, 0),   # right single quote
+    "\u201c": (10, 10, 10, 0, 0, 0, 0),  # left double quote
+    "\u201d": (10, 10, 10, 0, 0, 0, 0),  # right double quote
+    "\u00d7": (0, 17, 10, 4, 10, 17, 0),  # multiplication sign
+    "\u20ac": (14, 17, 30, 16, 30, 17, 14),  # euro sign
+}
+BLANK = (0, 0, 0, 0, 0, 0, 0)
+
+# ---------------------------------------------------------------- canvas
 
 
-def font(name, size):
-    p = os.path.join(BASE, "fonts", name)
-    try:
-        return ImageFont.truetype(p, size)
-    except OSError:
-        return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/" + name, size)
+class Canvas:
+    """RGB pixel buffer with primitive drawing."""
+
+    def __init__(self, w, h, bg):
+        self.w, self.h = w, h
+        self.buf = bytearray(bytes(bg) * (w * h))
+
+    def _clip(self, x, y, w, h):
+        x0, y0 = max(x, 0), max(y, 0)
+        x1, y1 = min(x + w, self.w), min(y + h, self.h)
+        return x0, y0, max(x1 - x0, 0), max(y1 - y0, 0)
+
+    def set(self, x, y, color):
+        if 0 <= x < self.w and 0 <= y < self.h:
+            i = (y * self.w + x) * 3
+            self.buf[i:i + 3] = bytes(color)
+
+    def fill_rect(self, x, y, w, h, color):
+        x, y, w, h = self._clip(x, y, w, h)
+        if w <= 0 or h <= 0:
+            return
+        row = bytes(color) * w
+        stride = self.w * 3
+        for yy in range(y, y + h):
+            i = yy * stride + x * 3
+            self.buf[i:i + w * 3] = row
+
+    def hline(self, x, y, w, color):
+        self.fill_rect(x, y, w, 1, color)
+
+    def vline(self, x, y, h, color):
+        self.fill_rect(x, y, 1, h, color)
+
+    def line(self, x0, y0, x1, y1, color):
+        dx = abs(x1 - x0)
+        dy = -abs(y1 - y0)
+        sx = 1 if x0 < x1 else -1
+        sy = 1 if y0 < y1 else -1
+        err = dx + dy
+        while True:
+            self.set(x0, y0, color)
+            if x0 == x1 and y0 == y1:
+                break
+            e2 = 2 * err
+            if e2 >= dy:
+                err += dy
+                x0 += sx
+            if e2 <= dx:
+                err += dx
+                y0 += sy
+
+    def fill_circle(self, cx, cy, r, color):
+        for dy in range(-r, r + 1):
+            dx = math.isqrt(r * r - dy * dy)
+            self.fill_rect(cx - dx, cy + dy, 2 * dx + 1, 1, color)
+
+    def circle(self, cx, cy, r, color):
+        x, y, d = 0, r, 3 - 2 * r
+        while x <= y:
+            for px, py in ((cx + x, cy + y), (cx - x, cy + y),
+                           (cx + x, cy - y), (cx - x, cy - y),
+                           (cx + y, cy + x), (cx - y, cy + x),
+                           (cx + y, cy - x), (cx - y, cy - x)):
+                self.set(px, py, color)
+            if d < 0:
+                d += 4 * x + 6
+            else:
+                d += 4 * (x - y) + 10
+                y -= 1
+            x += 1
+
+    def fill_triangle(self, x0, y0, x1, y1, x2, y2, color):
+        pts = sorted(((x0, y0), (x1, y1), (x2, y2)), key=lambda p: p[1])
+        (ax, ay), (bx, by), (cx, cy) = pts
+        if ay == cy:
+            return
+        for y in range(ay, cy + 1):
+            t1 = (y - ay) / (cy - ay)
+            xa = ax + (cx - ax) * t1
+            if y < by:
+                t2 = (y - ay) / (by - ay) if by != ay else 0.0
+                xb = ax + (bx - ax) * t2
+            else:
+                t2 = (y - by) / (cy - by) if cy != by else 0.0
+                xb = bx + (cx - bx) * t2
+            lo, hi = sorted((int(round(xa)), int(round(xb))))
+            self.fill_rect(lo, y, hi - lo + 1, 1, color)
+
+    def fill_star(self, cx, cy, r_out, r_in, color):
+        """Five-pointed star, triangulated as a fan from the centre."""
+        verts = []
+        for i in range(10):
+            ang = -math.pi / 2 + i * math.pi / 5
+            r = r_out if i % 2 == 0 else r_in
+            verts.append((cx + int(round(r * math.cos(ang))),
+                          cy + int(round(r * math.sin(ang)))))
+        for i in range(10):
+            x1, y1 = verts[i]
+            x2, y2 = verts[(i + 1) % 10]
+            self.fill_triangle(cx, cy, x1, y1, x2, y2, color)
+
+    # ---- text ----
+    def draw_char(self, x, y, ch, scale, color, bold=False):
+        glyph = FONT.get(ch, BLANK)
+        offsets = (0, 1) if bold and scale >= 2 else (0,)
+        for ox in offsets:
+            for row in range(7):
+                bits = glyph[row]
+                if not bits:
+                    continue
+                for col in range(5):
+                    if bits >> (4 - col) & 1:
+                        self.fill_rect(x + ox + col * scale,
+                                       y + row * scale,
+                                       scale, scale, color)
+
+    def text_width(self, s, scale):
+        if not s:
+            return 0
+        return len(s) * 6 * scale - scale
+
+    def text(self, x, y, s, scale, color, bold=False):
+        for ch in s:
+            self.draw_char(x, y, ch, scale, color, bold)
+            x += 6 * scale
+        return x
+
+    def text_centered(self, cx, y, s, scale, color, bold=False):
+        self.text(cx - self.text_width(s, scale) // 2, y, s, scale,
+                  color, bold)
+
+    def wrap(self, text, max_w, scale):
+        """Greedy word wrap; returns a list of lines fitting max_w."""
+        lines = []
+        for para in text.split("\n"):
+            words = para.split()
+            if not words:
+                lines.append("")
+                continue
+            cur = words[0]
+            for word in words[1:]:
+                trial = cur + " " + word
+                if self.text_width(trial, scale) <= max_w:
+                    cur = trial
+                else:
+                    lines.append(cur)
+                    cur = word
+            lines.append(cur)
+        return lines
 
 
-SERIF_B = lambda s: font("DejaVuSerif-Bold.ttf", s)
-SERIF = lambda s: font("DejaVuSerif.ttf", s)
-SANS = lambda s: font("DejaVuSans.ttf", s)
-SANS_B = lambda s: font("DejaVuSans-Bold.ttf", s)
+# ---------------------------------------------------------------- PNG
+
+def _chunk(kind, data):
+    return (struct.pack(">I", len(data)) + kind + data +
+            struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
 
 
-def wrap(draw, text, fnt, width):
-    words, lines, cur = text.split(), [], ""
-    for w in words:
-        t = (cur + " " + w).strip()
-        if draw.textlength(t, font=fnt) <= width:
-            cur = t
-        else:
-            if cur:
-                lines.append(cur)
-            cur = w
-    if cur:
-        lines.append(cur)
-    return lines
+def encode_png(w, h, buf):
+    raw = bytearray()
+    stride = w * 3
+    for y in range(h):
+        raw.append(0)
+        raw += buf[y * stride:(y + 1) * stride]
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) +
+            _chunk(b"IDAT", zlib.compress(bytes(raw), 9)) +
+            _chunk(b"IEND", b""))
 
 
-def para(draw, x, y, text, fnt, width, fill=INK, leading=1.28):
-    lines = wrap(draw, text, fnt, width)
-    for ln in lines:
-        draw.text((x, y), ln, font=fnt, fill=fill)
-        y += int(fnt.size * leading)
-    return y
+# ---------------------------------------------------------------- scene art
 
-
-def kicker(draw, x, y, text, color=RED):
-    f = SANS_B(16)
-    draw.text((x, y), text, font=f, fill=color)
-    return y + 22
-
-
-def rule(draw, x0, y, x1, color=INK, width=2):
-    draw.line([(x0, y), (x1, y)], fill=color, width=width)
-
-
-def draw_lead_art(d, x, y, w, h):
-    """Gulf at dusk: dark sea, refinery towers, flames, drone."""
-    d.rectangle([x, y, x + w, y + h], fill=DARKBAND)
-    # sky glow
+def art_gulf(cv, x, y, w, h):
+    """Gulf at dusk: dark sky, moon, refinery towers with flames,
+    storage tanks, sea, drone silhouette."""
+    cv.fill_rect(x, y, w, h, DARKBAND)
     for i in range(40):
         yy = y + i
-        c = (26 + i, 32 + i // 2, 54 + i // 3)
-        d.line([(x, yy), (x + w, yy)], fill=c)
-    # moon
-    d.ellipse([x + w - 70, y + 18, x + w - 34, y + 54], fill=(240, 230, 190))
-    # refinery towers
+        cv.hline(x, yy, w, (26 + i, 32 + i // 2, 54 + i // 3))
+    cv.fill_circle(x + w - 52, y + 36, 18, (240, 230, 190))
     base = y + h - 26
-    for tx, th in [(x + 18, 74), (x + 52, 96), (x + 92, 66)]:
-        d.rectangle([tx, base - th, tx + 22, base], fill=(12, 16, 30))
-        d.rectangle([tx + 4, base - th - 12, tx + 18, base - th], fill=(12, 16, 30))
-        # flame
+    for tx, th in ((x + 18, 74), (x + 52, 96), (x + 92, 66)):
+        cv.fill_rect(tx, base - th, 22, th, (12, 16, 30))
+        cv.fill_rect(tx + 4, base - th - 12, 14, 12, (12, 16, 30))
         fx = tx + 11
-        d.polygon([(fx - 9, base - th - 12), (fx, base - th - 34),
-                   (fx + 9, base - th - 12)], fill=ORANGE)
-        d.polygon([(fx - 5, base - th - 12), (fx, base - th - 26),
-                   (fx + 5, base - th - 12)], fill=(250, 200, 60))
-    # storage tanks
-    for tx in [x + 140, x + 178]:
-        d.ellipse([tx, base - 34, tx + 34, base - 22], fill=(40, 48, 74))
-        d.rectangle([tx, base - 28, tx + 34, base], fill=(40, 48, 74))
-    # sea
-    d.rectangle([x, base, x + w, y + h], fill=(14, 44, 66))
+        cv.fill_triangle(fx - 9, base - th - 12, fx + 9, base - th - 12,
+                         fx, base - th - 34, ORANGE)
+        cv.fill_triangle(fx - 5, base - th - 12, fx + 5, base - th - 12,
+                         fx, base - th - 26, (250, 200, 60))
+    for tx in (x + 140, x + 178):
+        cv.fill_rect(tx, base - 28, 34, 28, (40, 48, 74))
+        cv.fill_rect(tx, base - 34, 34, 8, (52, 62, 92))
+    cv.fill_rect(x, base, w, y + h - base, (14, 44, 66))
     for wy in (base + 8, base + 16):
         for sx in range(0, w, 46):
-            d.arc([x + sx, wy, x + sx + 34, wy + 10], 0, 180, fill=(90, 140, 170), width=2)
-    # drone silhouette top right
+            cv.hline(x + sx, wy, 34, (90, 140, 170))
     dx, dy = x + w - 130, y + 78
-    d.ellipse([dx - 8, dy - 8, dx + 8, dy + 8], outline=(220, 220, 220), width=2)
-    d.ellipse([dx + 44, dy - 8, dx + 60, dy + 8], outline=(220, 220, 220), width=2)
-    d.rectangle([dx, dy - 3, dx + 52, dy + 3], fill=(220, 220, 220))
-    d.rectangle([dx + 22, dy - 2, dx + 30, dy + 12], fill=(220, 220, 220))
-    d.text((x + 12, y + h - 22), "THE GULF  •  KUWAIT  •  JAZAN",
-           font=SANS_B(13), fill=(200, 205, 220))
+    cv.circle(dx, dy, 8, (220, 220, 220))
+    cv.circle(dx + 52, dy, 8, (220, 220, 220))
+    cv.fill_rect(dx, dy - 3, 52, 6, (220, 220, 220))
+    cv.fill_rect(dx + 22, dy - 2, 8, 14, (220, 220, 220))
+    cv.text(x + 12, y + h - 22, "KUWAIT  \u00b7  JAZAN", 2,
+            (200, 205, 220), bold=True)
 
 
-def draw_eu_art(d, x, y, w, h):
-    d.rectangle([x, y, x + w, y + h], fill=(30, 48, 96))
-    cx, cy = x + w // 2, y + h // 2 - 6
-    import math
+def art_eu(cv, x, y, w, h):
+    """EU flag: blue field, twelve gold stars in a circle."""
+    cv.fill_rect(x, y, w, h, (30, 48, 96))
+    cx, cy = x + w // 2, y + h // 2 - 4
     for i in range(12):
-        a = 2 * math.pi * i / 12 - math.pi / 2
-        sx = cx + int(62 * math.cos(a))
-        sy = cy + int(62 * math.sin(a))
-        d.regular_polygon((sx, sy, 7), 5, rotation=-90, fill=(250, 204, 0))
-    d.text((x + 10, y + h - 22), "BRUSSELS", font=SANS_B(12), fill=(200, 205, 220))
+        ang = 2 * math.pi * i / 12 - math.pi / 2
+        sx = cx + int(56 * math.cos(ang))
+        sy = cy + int(56 * math.sin(ang))
+        cv.fill_star(sx, sy, 8, 3, (250, 204, 0))
+    cv.text(x + 10, y + h - 22, "BRUSSELS", 2, (200, 205, 220),
+            bold=True)
 
 
-def draw_nz_art(d, x, y, w, h):
-    d.rectangle([x, y, x + w, y + h], fill=(232, 222, 196))
-    # parliament split bar: 65 blue vs 65 green
+def art_nz(cv, x, y, w, h):
+    """Wellington: parliament bar split 65 blue vs 65 green."""
+    cv.fill_rect(x, y, w, h, (232, 222, 196))
     bx, by, bw, bh = x + 14, y + h // 2 - 8, w - 28, 34
-    d.rectangle([bx, by, bx + bw // 2, by + bh], fill=NAVY)
-    d.rectangle([bx + bw // 2, by, bx + bw, by + bh], fill=TEAL)
-    d.text((bx + 8, by + 8), "65", font=SANS_B(18), fill=(255, 255, 255))
-    d.text((bx + bw - 34, by + 8), "65", font=SANS_B(18), fill=(255, 255, 255))
-    d.text((x + 14, by + bh + 8), "ONE SEAT SHORT",
-           font=SANS_B(12), fill=INK)
+    cv.fill_rect(bx, by, bw // 2, bh, NAVY)
+    cv.fill_rect(bx + bw // 2, by, bw - bw // 2, bh, TEAL)
+    cv.text(bx + 10, by + 10, "65", 2, (255, 255, 255), bold=True)
+    cv.text(bx + bw - 36, by + 10, "65", 2, (255, 255, 255), bold=True)
+    cv.text(x + 14, by + bh + 10, "ONE SEAT SHORT", 2, INK, bold=True)
 
 
-def draw_usa_art(d, x, y, w, h):
-    d.rectangle([x, y, x + w, y + h], fill=(52, 68, 92))
-    # storm cloud
+def art_usa(cv, x, y, w, h):
+    """Thanksgiving storm: dark sky, cloud, lightning, rain."""
+    cv.fill_rect(x, y, w, h, (52, 68, 92))
     cx, cy = x + w // 2, y + 62
-    for ox, oy, r in [(-38, 6, 26), (0, -6, 32), (38, 6, 26), (-16, 12, 24), (18, 12, 24)]:
-        d.ellipse([cx + ox - r, cy + oy - r, cx + ox + r, cy + oy + r], fill=(210, 214, 220))
-    # lightning
-    d.polygon([(cx + 8, cy + 26), (cx - 6, cy + 62), (cx + 4, cy + 62),
-               (cx - 8, cy + 92), (cx + 16, cy + 52), (cx + 6, cy + 52)],
-              fill=(250, 204, 0))
-    # rain
+    for ox, oy, r in ((-38, 6, 26), (0, -6, 32), (38, 6, 26),
+                      (-16, 12, 24), (18, 12, 24)):
+        cv.fill_circle(cx + ox, cy + oy, r, (210, 214, 220))
+    cv.fill_triangle(cx + 8, cy + 26, cx - 6, cy + 62, cx + 6, cy + 52,
+                     (250, 204, 0))
+    cv.fill_triangle(cx - 8, cy + 92, cx + 16, cy + 52, cx + 6, cy + 52,
+                     (250, 204, 0))
     for rx in range(0, w, 26):
-        d.line([(x + rx, y + h - 34), (x + rx - 6, y + h - 18)],
-               fill=(150, 180, 210), width=2)
-    d.text((x + 10, y + 8), "THANKSGIVING STORM", font=SANS_B(12), fill=(220, 225, 235))
+        cv.line(x + rx, y + h - 34, x + rx - 6, y + h - 18,
+                (150, 180, 210))
+    cv.text(x + 10, y + 8, "THANKSGIVING STORM", 2, (220, 225, 235),
+            bold=True)
 
 
-def draw_ukr_art(d, x, y, w, h):
-    d.rectangle([x, y, x + w, y + h], fill=(18, 24, 44))
-    # pylon
+def art_ukr(cv, x, y, w, h):
+    """Kyiv at night: power pylon, warning triangle, sparks."""
+    cv.fill_rect(x, y, w, h, (18, 24, 44))
     px = x + w // 2
-    d.polygon([(px - 26, y + h - 14), (px - 8, y + 26), (px + 8, y + 26),
-               (px + 26, y + h - 14)], outline=(200, 200, 210), width=3)
-    d.line([(px - 34, y + 44), (px + 34, y + 44)], fill=(200, 200, 210), width=3)
-    d.line([(px - 26, y + 70), (px + 26, y + 70)], fill=(200, 200, 210), width=3)
-    # warning triangle
+    cv.line(px - 26, y + h - 14, px - 8, y + 26, (200, 200, 210))
+    cv.line(px + 8, y + 26, px + 26, y + h - 14, (200, 200, 210))
+    cv.line(px - 34, y + 44, px + 34, y + 44, (200, 200, 210))
+    cv.line(px - 26, y + 70, px + 26, y + 70, (200, 200, 210))
     tx, ty = x + w - 62, y + 14
-    d.polygon([(tx, ty + 34), (tx + 20, ty), (tx + 40, ty + 34)], fill=(250, 204, 0))
-    d.text((tx + 16, ty + 12), "!", font=SANS_B(20), fill=(18, 24, 44))
-    # sparks
-    for sx, sy in [(x + 20, y + 30), (x + 44, y + 52), (x + 30, y + 80)]:
-        d.line([(sx - 6, sy), (sx + 6, sy)], fill=(250, 204, 0), width=2)
-        d.line([(sx, sy - 6), (sx, sy + 6)], fill=(250, 204, 0), width=2)
-    d.text((x + 10, y + h - 22), "KYIV", font=SANS_B(12), fill=(200, 205, 220))
+    cv.fill_triangle(tx, ty + 34, tx + 20, ty, tx + 40, ty + 34,
+                     (250, 204, 0))
+    cv.text(tx + 15, ty + 12, "!", 2, (18, 24, 44), bold=True)
+    for sx, sy in ((x + 20, y + 30), (x + 44, y + 52), (x + 30, y + 80)):
+        cv.hline(sx - 6, sy, 13, (250, 204, 0))
+        cv.vline(sx, sy - 6, 13, (250, 204, 0))
+    cv.text(x + 10, y + h - 22, "KYIV", 2, (200, 205, 220), bold=True)
 
 
-def main():
-    out = os.environ.get("ENTRY_OUTPUT")
-    if not out:
-        out = os.path.join(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"), "entry.png")
-    img = Image.new("RGB", (W, H), PAPER)
-    d = ImageDraw.Draw(img)
+# ---------------------------------------------------------------- layout
 
-    # outer frame
-    d.rectangle([10, 10, W - 11, H - 11], outline=INK, width=3)
-    d.rectangle([18, 18, W - 19, H - 19], outline=INK, width=1)
-    mx = 34  # margin x
+def draw_panel(cv, x, y, width, kicker, headline, body, art, height):
+    """One grid panel: art on the left, kicker + headline + body right."""
+    art_w = 168
+    art(cv, x, y, art_w, height)
+    tx = x + art_w + 12
+    tw = x + width - tx
+    yy = y + 2
+    cv.text(tx, yy, kicker, 2, RED, bold=True)
+    yy += 14 + 6
+    for line in cv.wrap(headline, tw, 3)[:2]:
+        cv.text(tx, yy, line, 3, INK, bold=True)
+        yy += 3 * 7 + 6
+    yy += 4
+    for line in cv.wrap(body, tw, 2)[:6]:
+        cv.text(tx, yy, line, 2, INK)
+        yy += 2 * 7 + 4
+    return yy
 
-    # ---- masthead ----
-    y = 30
-    d.text((mx, y), "T H E   W O R L D   I N   O N E   P I C T U R E",
-           font=SANS_B(17), fill=RED)
-    y += 30
-    d.text((mx, y), "FRIDAY 27 NOVEMBER 2026", font=SERIF_B(52), fill=INK)
-    y += 66
-    d.text((mx, y), "Five stories and the rest of the day — drawn from Friday's reporting.",
-           font=SERIF(21), fill=GREY)
-    y += 34
-    rule(d, mx, y, W - mx, INK, 4)
-    rule(d, mx, y + 7, W - mx, INK, 1)
 
-    # ---- lead: Gulf ----
-    y += 16
-    lead_h = 238
+def build():
+    cv = Canvas(W, H, PAPER)
+
+    # Outer frame
+    cv.fill_rect(10, 10, W - 20, 3, INK)
+    cv.fill_rect(10, H - 13, W - 20, 3, INK)
+    cv.fill_rect(10, 10, 3, H - 20, INK)
+    cv.fill_rect(W - 13, 10, 3, H - 20, INK)
+    cv.fill_rect(18, 18, W - 36, 1, INK)
+    cv.fill_rect(18, H - 19, W - 36, 1, INK)
+    cv.fill_rect(18, 18, 1, H - 36, INK)
+    cv.fill_rect(W - 19, 18, 1, H - 36, INK)
+
+    # Masthead
+    cv.text(MARGIN, 28, "T H E   W O R L D   I N   O N E   P I C T U R E",
+            2, RED, bold=True)
+    cv.text(MARGIN, 56, "FRIDAY 27 NOVEMBER 2026", 6, INK, bold=True)
+    cv.text(MARGIN, 112,
+            "Five stories and the rest of the day \u2014 drawn from "
+            "Friday's reporting.", 2, GREY)
+    cv.fill_rect(MARGIN, 148, W - 2 * MARGIN, 4, INK)
+    cv.fill_rect(MARGIN, 155, W - 2 * MARGIN, 1, INK)
+
+    # Lead: Gulf
+    y = 168
+    lead_h = 224
     art_w = 300
-    draw_lead_art(d, mx, y, art_w, lead_h)
-    tx = mx + art_w + 18
-    tw = W - mx - tx
-    yy = kicker(d, tx, y + 2, "THE GULF  —  AFTER THE STRIKES")
-    d.text((tx, yy), "Iran denies Kuwait", font=SERIF_B(33), fill=INK)
-    yy += 40
-    d.text((tx, yy), "drone attack; Houthis", font=SERIF_B(33), fill=INK)
-    yy += 40
-    d.text((tx, yy), "blamed for refinery fire", font=SERIF_B(33), fill=INK)
-    yy += 48
-    para(d, tx, yy,
-         "Two Italians were killed at a Kuwaiti air-defence site and a "
-         "Nepali worker died at the Jazan refinery. Kuwait blames Iran — "
-         "Tehran denies it. The Saudi-led coalition blames the Houthis "
-         "and vows a firm response.",
-         SANS(18), tw, leading=1.3)
-    y += lead_h + 14
-    rule(d, mx, y, W - mx, INK, 2)
+    art_gulf(cv, MARGIN, y, art_w, lead_h)
+    tx = MARGIN + art_w + 18
+    tw = W - MARGIN - tx
+    yy = y + 2
+    cv.text(tx, yy, "THE GULF  \u2014  AFTER THE STRIKES", 2, RED,
+            bold=True)
+    yy += 14 + 6
+    for line in cv.wrap("Iran denies Kuwait drone attack; Houthis "
+                        "blamed for refinery fire", tw, 4)[:3]:
+        cv.text(tx, yy, line, 4, INK, bold=True)
+        yy += 4 * 7 + 6
+    yy += 4
+    lead_body = ("Two Italians were killed at a Kuwaiti air-defence "
+                 "site and a Nepali worker died at the Jazan refinery. "
+                 "Kuwait blames Iran \u2014 Tehran denies it. The "
+                 "Saudi-led coalition blames the Houthis and vows a "
+                 "firm response.")
+    for line in cv.wrap(lead_body, tw, 2)[:4]:
+        cv.text(tx, yy, line, 2, INK)
+        yy += 2 * 7 + 4
+    y += lead_h + 12
+    cv.fill_rect(MARGIN, y, W - 2 * MARGIN, 2, INK)
 
-    # ---- 2x2 grid ----
+    # 2x2 grid
     y += 14
-    col_w = (W - 2 * mx - 16) // 2
+    col_w = (W - 2 * MARGIN - 16) // 2
     row_h = 200
     panels = [
-        ("EUROPE  —  BRUSSELS", "EU summit ends with no deal",
-         "Leaders quit early with no agreement on the 2028–2034 budget "
-         "or a €45bn loan for Ukraine. 24 states back the loan; talks "
-         "resume 17–18 December.", draw_eu_art),
-        ("POLITICS  —  WELLINGTON", "New Zealand: one seat short",
-         "The final count leaves PM Luxon's coalition on 65 seats — one "
-         "short of a majority. Centrist Opportunity, with 7 seats, holds "
-         "the balance of power.", draw_nz_art),
-        ("USA  —  THANKSGIVING", "Storm, then Black Friday",
-         "A Thanksgiving storm cut power to nearly 1 million homes and "
-         "delayed 6,000+ flights; the Macy's parade was postponed for "
-         "the first time ever. Shoppers still hunted Black Friday deals.",
-         draw_usa_art),
-        ("UKRAINE  —  KYIV", "Zelenskyy warns of grid attack",
-         "Russia is preparing a major strike on the power grid, the "
-         "president warns, as crews repair earlier damage. He tells the "
-         "BBC the US is too focused on the Middle East.", draw_ukr_art),
+        ("EUROPE  \u2014  BRUSSELS", "EU summit ends with no deal",
+         "Leaders quit early with no agreement on the 2028-2034 "
+         "budget or a \u20ac45bn loan for Ukraine. 24 states back the "
+         "loan; talks resume 17-18 December.", art_eu),
+        ("POLITICS  \u2014  WELLINGTON", "New Zealand: one seat short",
+         "The final count leaves PM Luxon's coalition on 65 seats "
+         "\u2014 one short of a majority. Opportunity, with 7 seats, "
+         "holds the balance.", art_nz),
+        ("USA  \u2014  THANKSGIVING", "Storm, then Black Friday",
+         "A Thanksgiving storm cut power to nearly 1 million homes "
+         "and delayed 6,000+ flights; the Macy's parade was "
+         "postponed for the first time ever.", art_usa),
+        ("UKRAINE  \u2014  KYIV", "Zelenskyy warns of grid attack",
+         "Zelenskyy warns of a major strike on the power grid as "
+         "crews repair earlier damage. He says the US is too "
+         "focused on the Middle East.", art_ukr),
     ]
     for i, (kick, head, body, art) in enumerate(panels):
-        px = mx + (i % 2) * (col_w + 16)
-        py = y + (i // 2) * (row_h + 14)
-        art(d, px, py, 168, row_h)
-        tx2 = px + 168 + 12
-        tw2 = px + col_w - tx2
-        yy = kicker(d, tx2, py + 2, kick)
-        hl = wrap(d, head, SERIF_B(25), tw2)
-        for ln in hl:
-            d.text((tx2, yy), ln, font=SERIF_B(25), fill=INK)
-            yy += 30
-        yy += 4
-        para(d, tx2, yy, body, SANS(16), tw2, leading=1.3)
-    y += 2 * row_h + 14 + 12
-    rule(d, mx, y, W - mx, INK, 2)
+        px = MARGIN + (i % 2) * (col_w + 16)
+        py = y + (i // 2) * (row_h + 12)
+        draw_panel(cv, px, py, col_w, kick, head, body, art, row_h)
+    y += 2 * row_h + 12 + 12
+    cv.fill_rect(MARGIN, y, W - 2 * MARGIN, 2, INK)
 
-    # ---- ticker ----
+    # Ticker
     y += 12
-    d.text((mx, y), "ALSO TODAY", font=SANS_B(17), fill=RED)
-    y += 26
+    cv.text(MARGIN, y, "ALSO TODAY", 2, RED, bold=True)
+    y += 14 + 12
     items = [
         "AFP cyberattack shuts client platform",
         "Trump: Pickaxe Mountain a target if US hits Iran again",
@@ -272,18 +534,36 @@ def main():
         "Steelers release Aaron Rodgers",
         "Congo Ebola passes 12,000 cases",
     ]
-    tick = "  •  ".join(items)
-    y = para(d, mx, y, tick, SANS(15), W - 2 * mx, fill=INK, leading=1.45)
-    rule_y = min(y + 8, H - 48)
-    rule(d, mx, rule_y, W - mx, INK, 1)
-    d.text((mx, rule_y + 9), "Drawn by program — every line drawn, no photograph.",
-           font=SANS(13), fill=GREY)
-    d.text((W - mx - 200, rule_y + 9), "27 NOVEMBER 2026", font=SANS_B(13), fill=GREY)
+    tick = "  \u2022  ".join(items)
+    for line in cv.wrap(tick, W - 2 * MARGIN, 2)[:5]:
+        cv.text(MARGIN, y, line, 2, INK)
+        y += 2 * 7 + 4
+    y += 4
+    cv.fill_rect(MARGIN, y, W - 2 * MARGIN, 1, INK)
+    y += 8
+    cv.text(MARGIN, y,
+            "Drawn by program \u2014 every line drawn, no photograph.",
+            2, GREY)
+    cv.text(W - MARGIN - cv.text_width("27 NOVEMBER 2026", 2), y,
+            "27 NOVEMBER 2026", 2, GREY, bold=True)
+    return cv
 
-    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
-    img.save(out, format="PNG")
-    print("wrote", out)
+
+def main():
+    cv = build()
+    blob = encode_png(W, H, cv.buf)
+    if len(blob) > 1024 * 1024:
+        print("entry.png is %d bytes, over the 1 MiB cap" % len(blob),
+              file=sys.stderr)
+        return 1
+    out_dir = os.path.dirname(OUTPUT_PATH)
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+    with open(OUTPUT_PATH, "wb") as handle:
+        handle.write(blob)
+    print("wrote %s: %d bytes, %dx%d" % (OUTPUT_PATH, len(blob), W, H))
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
