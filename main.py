@@ -198,7 +198,7 @@ def main():
 
     # ---- lead: Gulf ----
     y += 16
-    lead_h = 246
+    lead_h = 238
     art_w = 300
     draw_lead_art(d, mx, y, art_w, lead_h)
     tx = mx + art_w + 18
@@ -222,7 +222,7 @@ def main():
     # ---- 2x2 grid ----
     y += 14
     col_w = (W - 2 * mx - 16) // 2
-    row_h = 208
+    row_h = 200
     panels = [
         ("EUROPE  —  BRUSSELS", "EU summit ends with no deal",
          "Leaders quit early with no agreement on the 2028–2034 budget "
@@ -274,11 +274,11 @@ def main():
     ]
     tick = "  •  ".join(items)
     y = para(d, mx, y, tick, SANS(15), W - 2 * mx, fill=INK, leading=1.45)
-    y = max(y + 6, H - 52)
-    rule(d, mx, y, W - mx, INK, 1)
-    d.text((mx, y + 10), "Drawn by program — every line drawn, no photograph.",
-           font=SANS(14), fill=GREY)
-    d.text((W - mx - 210, y + 10), "27 NOVEMBER 2026", font=SANS_B(14), fill=GREY)
+    rule_y = min(y + 8, H - 48)
+    rule(d, mx, rule_y, W - mx, INK, 1)
+    d.text((mx, rule_y + 9), "Drawn by program — every line drawn, no photograph.",
+           font=SANS(13), fill=GREY)
+    d.text((W - mx - 200, rule_y + 9), "27 NOVEMBER 2026", font=SANS_B(13), fill=GREY)
 
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     img.save(out, format="PNG")
