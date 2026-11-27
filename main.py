@@ -356,7 +356,7 @@ def art_gulf(cv, x, y, w, h):
     cv.circle(dx + 52, dy, 8, (220, 220, 220))
     cv.fill_rect(dx, dy - 3, 52, 6, (220, 220, 220))
     cv.fill_rect(dx + 22, dy - 2, 8, 14, (220, 220, 220))
-    cv.text(x + 12, y + h - 22, "KUWAIT  \u00b7  JAZAN", 2,
+    cv.text(x + 12, y + 8, "KUWAIT  \u00b7  JAZAN", 2,
             (200, 205, 220), bold=True)
 
 
@@ -398,8 +398,6 @@ def art_usa(cv, x, y, w, h):
     for rx in range(0, w, 26):
         cv.line(x + rx, y + h - 34, x + rx - 6, y + h - 18,
                 (150, 180, 210))
-    cv.text(x + 10, y + 8, "THANKSGIVING STORM", 2, (220, 225, 235),
-            bold=True)
 
 
 def art_ukr(cv, x, y, w, h):
@@ -485,7 +483,7 @@ def build():
                  "Kuwait blames Iran \u2014 Tehran denies it. The "
                  "Saudi-led coalition blames the Houthis and vows a "
                  "firm response.")
-    for line in cv.wrap(lead_body, tw, 2)[:4]:
+    for line in cv.wrap(lead_body, tw, 2)[:5]:
         cv.text(tx, yy, line, 2, INK)
         yy += 2 * 7 + 4
     y += lead_h + 12
@@ -497,9 +495,9 @@ def build():
     row_h = 200
     panels = [
         ("EUROPE  \u2014  BRUSSELS", "EU summit ends with no deal",
-         "Leaders quit early with no agreement on the 2028-2034 "
-         "budget or a \u20ac45bn loan for Ukraine. 24 states back the "
-         "loan; talks resume 17-18 December.", art_eu),
+         "Leaders quit early with no deal on the 2028-2034 "
+         "budget or a \u20ac45bn loan for Ukraine. 24 states back "
+         "it; talks resume 17-18 December.", art_eu),
         ("POLITICS  \u2014  WELLINGTON", "New Zealand: one seat short",
          "The final count leaves PM Luxon's coalition on 65 seats "
          "\u2014 one short of a majority. Opportunity, with 7 seats, "
@@ -507,16 +505,18 @@ def build():
         ("USA  \u2014  THANKSGIVING", "Storm, then Black Friday",
          "A Thanksgiving storm cut power to nearly 1 million homes "
          "and delayed 6,000+ flights; the Macy's parade was "
-         "postponed for the first time ever.", art_usa),
+         "postponed.", art_usa),
         ("UKRAINE  \u2014  KYIV", "Zelenskyy warns of grid attack",
-         "Zelenskyy warns of a major strike on the power grid as "
-         "crews repair earlier damage. He says the US is too "
-         "focused on the Middle East.", art_ukr),
+         "Zelenskyy warns of a major grid strike as crews repair "
+         "earlier damage. He says the US is too focused on the "
+         "Middle East.", art_ukr),
     ]
     for i, (kick, head, body, art) in enumerate(panels):
         px = MARGIN + (i % 2) * (col_w + 16)
         py = y + (i // 2) * (row_h + 12)
         draw_panel(cv, px, py, col_w, kick, head, body, art, row_h)
+    cv.fill_rect(MARGIN, y + row_h + 6, W - 2 * MARGIN, 1, GREY)
+    cv.vline(MARGIN + col_w + 8, y, 2 * row_h + 12, GREY)
     y += 2 * row_h + 12 + 12
     cv.fill_rect(MARGIN, y, W - 2 * MARGIN, 2, INK)
 

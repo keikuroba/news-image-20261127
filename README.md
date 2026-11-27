@@ -32,9 +32,11 @@ ticker of the rest of the day:
 
 ## How it works
 
-`main.py` draws the whole front page with Pillow — masthead, lead story
-with a Gulf-at-dusk illustration, a 2×2 grid of illustrated stories,
-ticker — and writes `/output/entry.png`, a 1024x1024 PNG. The drawing is
+`main.py` draws the whole front page with the Python standard library
+only — a hand-built 5x7 bitmap font, a manual RGB pixel buffer, and a
+PNG encoder built on `struct` + `zlib` — and writes `/output/entry.png`,
+a 1024x1024 PNG. No Pillow: the grader's python:3.13 image does not
+have it (the Pillow version was rejected with exit 1). The drawing is
 deterministic: two runs write identical bytes. No network, no clock, no
 randomness.
 
