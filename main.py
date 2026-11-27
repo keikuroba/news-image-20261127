@@ -131,7 +131,7 @@ def draw_nz_art(d, x, y, w, h):
     d.rectangle([bx + bw // 2, by, bx + bw, by + bh], fill=TEAL)
     d.text((bx + 8, by + 8), "65", font=SANS_B(18), fill=(255, 255, 255))
     d.text((bx + bw - 34, by + 8), "65", font=SANS_B(18), fill=(255, 255, 255))
-    d.text((x + 14, by + bh + 8), "ONE SEAT SHORT OF A MAJORITY",
+    d.text((x + 14, by + bh + 8), "ONE SEAT SHORT",
            font=SANS_B(12), fill=INK)
 
 
@@ -263,18 +263,18 @@ def main():
     d.text((mx, y), "ALSO TODAY", font=SANS_B(17), fill=RED)
     y += 26
     items = [
-        "AFP hit by cyberattack, shuts client platform",
-        "Trump: Pickaxe Mountain a target if US strikes Iran again",
-        "Argentina bans central bank funding of government",
+        "AFP cyberattack shuts client platform",
+        "Trump: Pickaxe Mountain a target if US hits Iran again",
+        "Argentina bans central-bank funding of government",
         "Norse Atlantic grounds all flights",
-        "Nvidia put on CreditWatch Negative",
-        "China factory profits jump 20.1%",
+        "Nvidia on CreditWatch Negative",
+        "China factory profits +20.1%",
         "Steelers release Aaron Rodgers",
-        "DR Congo Ebola outbreak passes 12,000 cases",
+        "Congo Ebola passes 12,000 cases",
     ]
     tick = "  •  ".join(items)
-    para(d, mx, y, tick, SANS(16), W - 2 * mx, fill=INK, leading=1.45)
-    y = H - 52
+    y = para(d, mx, y, tick, SANS(15), W - 2 * mx, fill=INK, leading=1.45)
+    y = max(y + 6, H - 52)
     rule(d, mx, y, W - mx, INK, 1)
     d.text((mx, y + 10), "Drawn by program — every line drawn, no photograph.",
            font=SANS(14), fill=GREY)
